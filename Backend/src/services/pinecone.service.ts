@@ -1,5 +1,5 @@
 import { Pinecone } from "@pinecone-database/pinecone";
-import { config } from "../config.js";
+import { config } from "../config/index.js";
 
 let pinecone: Pinecone | null = null;
 let indexReady = false;

@@ -1,42 +1,13 @@
-import cors from "cors";
-import express from "express";
 import fs from "fs/promises";
-import { config } from "./config.js";
-import chatRouter from "./routes/chat.js";
-import documentsRouter from "./routes/documents.js";
-import { ensurePineconeIndex } from "./services/pinecone.js";
+import { createApp } from "./app.js";
+import { config } from "./config/index.js";
+import { ensurePineconeIndex } from "./services/pinecone.service.js";
 
 async function bootstrap() {
   await fs.mkdir(config.uploadsDir, { recursive: true });
   await fs.mkdir(config.dataDir, { recursive: true });
 
-  const app = express();
-  app.use(cors());
-  app.use(express.json({ limit: "2mb" }));
-
-  app.get("/api/health", (_req, res) => {
-    res.json({
-      ok: true,
-      framework: "langchain",
-      chatModel: config.chatModel,
-      embedModel: config.embedModel,
-      pineconeIndex: config.pineconeIndexName,
-    });
-  });
-
-  app.use("/api/documents", documentsRouter);
-  app.use("/api/chat", chatRouter);
-
-  app.use(
-    (
-      err: Error,
-      _req: express.Request,
-      res: express.Response,
-      _next: express.NextFunction
-    ) => {
-      res.status(500).json({ error: err.message || "Internal server error" });
-    }
-  );
+  const app = createApp();
 
   const server = app.listen(config.port, async () => {
     console.log(`RAG backend running on http://localhost:${config.port}`);

@@ -1,21 +1,17 @@
+import type { UserCredentials, UserProfile } from "../types";
+
 const DB_NAME = "docchat-rag";
 const DB_VERSION = 1;
 const STORE = "kv";
 const PROFILE_KEY = "user-profile";
 const CREDENTIALS_KEY = "user-credentials";
 
-export interface UserProfile {
-  name: string;
-  details: string;
-}
-
-export interface UserCredentials {
-  hfToken: string;
-  chatModel: string;
-}
-
 export const emptyProfile: UserProfile = { name: "", details: "" };
-export const emptyCredentials: UserCredentials = { hfToken: "", chatModel: "" };
+export const emptyCredentials: UserCredentials = {
+  hfToken: "",
+  chatModel: "",
+  provider: "",
+};
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -75,7 +71,8 @@ export async function saveProfile(profile: UserProfile): Promise<void> {
 export async function loadCredentials(): Promise<UserCredentials> {
   try {
     const stored = await idbGet<UserCredentials>(CREDENTIALS_KEY);
-    return stored ?? emptyCredentials;
+    // Merge so credentials saved before "provider" existed don't end up undefined.
+    return stored ? { ...emptyCredentials, ...stored } : emptyCredentials;
   } catch {
     return emptyCredentials;
   }

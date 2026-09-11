@@ -33,4 +33,6 @@ export interface UserProfile {
 export interface ChatCredentials {
   hfToken?: string;
   chatModel?: string;
+  /** Hugging Face inference provider, e.g. "auto", "hf-inference", "together". */
+  provider?: string;
 }

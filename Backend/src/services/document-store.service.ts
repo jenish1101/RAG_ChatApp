@@ -1,6 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
-import { config } from "../config.js";
+import { config } from "../config/index.js";
 import type { DocumentMeta } from "../types/index.js";
 
 async function ensureDataFile(): Promise<void> {

@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./api";
+import type { ChatFolder, ChatMessage, ChatSession } from "../types";
 
 const DB_NAME = "docchat-rag";
 const DB_VERSION = 1;
@@ -6,16 +6,7 @@ const STORE = "kv";
 const SESSIONS_KEY = "chat-sessions";
 const ACTIVE_KEY = "active-chat-id";
 const LEGACY_MESSAGES_KEY = "chat-messages";
-
-export interface ChatSession {
-  id: string;
-  title: string;
-  /** True once the user manually renames the chat, so auto-titling stops overwriting it. */
-  customTitle?: boolean;
-  messages: ChatMessage[];
-  createdAt: string;
-  updatedAt: string;
-}
+const FOLDERS_KEY = "chat-folders";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -147,6 +138,27 @@ export async function saveActiveChatId(id: string): Promise<void> {
       localStorage.setItem(ACTIVE_KEY, id);
     } catch {
       // ignore
+    }
+  }
+}
+
+export async function loadFolders(): Promise<ChatFolder[]> {
+  try {
+    const stored = await idbGet<ChatFolder[]>(FOLDERS_KEY);
+    return Array.isArray(stored) ? stored : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFolders(folders: ChatFolder[]): Promise<void> {
+  try {
+    await idbSet(FOLDERS_KEY, folders);
+  } catch {
+    try {
+      localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders));
+    } catch {
+      // Storage full or blocked — ignore
     }
   }
 }

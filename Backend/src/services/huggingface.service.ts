@@ -1,11 +1,8 @@
 import { InferenceClient, type InferenceProviderOrPolicy } from "@huggingface/inference";
-import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import { Embeddings } from "@langchain/core/embeddings";
-import { SimpleChatModel } from "@langchain/core/language_models/chat_models";
-import type { BaseMessage } from "@langchain/core/messages";
 import { PineconeStore } from "@langchain/pinecone";
-import { config } from "../config.js";
-import { ensurePineconeIndex, getIndex } from "./pinecone.js";
+import { config } from "../config/index.js";
+import { ensurePineconeIndex, getIndex } from "./pinecone.service.js";
 
 let hfClient: InferenceClient | null = null;
 
@@ -66,58 +63,7 @@ class HuggingFaceEmbeddings extends Embeddings {
   }
 }
 
-function toHFRole(type: string): "system" | "user" | "assistant" {
-  if (type === "system") return "system";
-  if (type === "ai") return "assistant";
-  return "user";
-}
-
-export interface ChatModelOverrides {
-  /** User-supplied Hugging Face token. Falls back to the server's HF_TOKEN when empty. */
-  token?: string;
-  /** User-chosen chat model id. Falls back to config.chatModel when empty. */
-  model?: string;
-}
-
-class HuggingFaceChatModel extends SimpleChatModel {
-  private client: InferenceClient;
-  private model: string;
-
-  constructor(overrides?: ChatModelOverrides) {
-    super({});
-    const token = overrides?.token?.trim();
-    this.client = token ? new InferenceClient(token) : getDefaultClient();
-    this.model = overrides?.model?.trim() || config.chatModel;
-  }
-
-  _llmType(): string {
-    return "huggingface-inference";
-  }
-
-  async _call(
-    messages: BaseMessage[],
-    _options: this["ParsedCallOptions"],
-    _runManager?: CallbackManagerForLLMRun
-  ): Promise<string> {
-    const hfMessages = messages.map((m) => ({
-      role: toHFRole(m._getType()),
-      content: typeof m.content === "string" ? m.content : String(m.content),
-    }));
-
-    const response = await this.client.chatCompletion({
-      model: this.model,
-      provider: config.hfProvider as InferenceProviderOrPolicy,
-      messages: hfMessages,
-      temperature: 0.1,
-      max_tokens: 512,
-    });
-
-    return response.choices[0]?.message?.content?.trim() ?? "";
-  }
-}
-
 let embeddings: HuggingFaceEmbeddings | null = null;
-let defaultChatModel: HuggingFaceChatModel | null = null;
 let vectorStore: PineconeStore | null = null;
 
 export function getEmbeddings(): HuggingFaceEmbeddings {
@@ -125,20 +71,6 @@ export function getEmbeddings(): HuggingFaceEmbeddings {
     embeddings = new HuggingFaceEmbeddings();
   }
   return embeddings;
-}
-
-/**
- * Returns the shared default chat model, or a fresh one-off instance when the
- * caller supplies their own token/model (never cached — those are per-request).
- */
-export function getChatModel(overrides?: ChatModelOverrides): HuggingFaceChatModel {
-  if (!overrides?.token && !overrides?.model) {
-    if (!defaultChatModel) {
-      defaultChatModel = new HuggingFaceChatModel();
-    }
-    return defaultChatModel;
-  }
-  return new HuggingFaceChatModel(overrides);
 }
 
 export async function getVectorStore(): Promise<PineconeStore> {
@@ -155,4 +87,69 @@ export async function getVectorStore(): Promise<PineconeStore> {
 /** Clear cached store after deletes so state stays fresh. */
 export function resetVectorStoreCache(): void {
   vectorStore = null;
+}
+
+export interface ChatModelOverrides {
+  /** User-supplied Hugging Face token. Falls back to the server's HF_TOKEN when empty. */
+  token?: string;
+  /** User-chosen chat model id. Falls back to config.chatModel when empty. */
+  model?: string;
+  /** User-chosen inference provider (e.g. "hf-inference", "together"). Falls back to config.hfProvider when empty. */
+  provider?: string;
+}
+
+export interface HFChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+  [property: string]: unknown;
+}
+
+function resolveChatClient(overrides?: ChatModelOverrides): {
+  client: InferenceClient;
+  model: string;
+  provider: InferenceProviderOrPolicy;
+} {
+  const token = overrides?.token?.trim();
+  const client = token ? new InferenceClient(token) : getDefaultClient();
+  const model = overrides?.model?.trim() || config.chatModel;
+  const provider = (overrides?.provider?.trim() ||
+    config.hfProvider) as InferenceProviderOrPolicy;
+  return { client, model, provider };
+}
+
+/** Single-shot, non-streaming completion — used for reranking and other internal calls. */
+export async function chatCompletionOnce(
+  messages: HFChatMessage[],
+  overrides?: ChatModelOverrides,
+  params?: { temperature?: number; maxTokens?: number }
+): Promise<string> {
+  const { client, model, provider } = resolveChatClient(overrides);
+  const response = await client.chatCompletion({
+    model,
+    provider,
+    messages,
+    temperature: params?.temperature ?? 0.1,
+    max_tokens: params?.maxTokens ?? config.answerMaxTokens,
+  });
+  return response.choices[0]?.message?.content?.trim() ?? "";
+}
+
+/** Streams completion text deltas as they arrive from Hugging Face. */
+export async function* streamChatCompletion(
+  messages: HFChatMessage[],
+  overrides?: ChatModelOverrides
+): AsyncGenerator<string> {
+  const { client, model, provider } = resolveChatClient(overrides);
+  const stream = client.chatCompletionStream({
+    model,
+    provider,
+    messages,
+    temperature: 0.1,
+    max_tokens: config.answerMaxTokens,
+  });
+
+  for await (const chunk of stream) {
+    const delta = chunk.choices?.[0]?.delta?.content;
+    if (delta) yield delta;
+  }
 }
